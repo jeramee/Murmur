@@ -258,3 +258,70 @@ Proposed architecture: microphone or existing dictation interface -> speech-to-t
 - Bare `cooked` is ambiguous and no longer emits a failure hint. `you cooked there` normally indicates approval. `we’re cooked`, `I am cooked` and related explicit subject + be + cooked forms indicate failure in slang; `overcooked` indicates failure or excess. Literal, quoted and negated language remains contextual.
 - 99 concepts and 396 distinct phrase aliases. Compiled matching and original chronological input are retained. No speech capture or independent semantic distillation added.
 - 26 converter test methods and the original four-command runtime smoke test passed locally on Linux. Windows and WSL execution require the owner-side run.
+
+## XQC Pack v0.5 — contextual intent distillation
+
+The optional `--mode distill` produces ordered technical instructions rather than a full glossary and duplicate transcript. It uses the existing Python runtime environment, without external calls or new dependencies. The default `auto`, `slang`, and `murmur` modes retain their existing behavior. The 99 concepts and 396 aliases remain available in lexical mode and as context for unresolved wording in distill mode.
+
+```powershell
+python runtime/xqc.py --mode distill --text "Swarm it. Swarm it really hard. Mega cook the cars. Actually, forget the cars. Lock in on gameplay. We're cooked on frame rates. AI, you cooked on the terrain, though."
+```
+
+Supported local resolutions:
+
+- Simple swarm, mega cook, lock in/full send, glow up, min-max, and scuffed-defect directives with straightforward targets.
+- Adjacent identical recognized instructions; adjacent swarm requests with the same target retain the stronger requested effort.
+- Standalone correction cues (`scratch that`, `forget that`) targeting the immediately preceding recognized action; named retractions only when the named target matches that action. Withdrawn occurrences are listed separately and are not active instructions; a later reissue remains active.
+- Subject-specific cooking praise and failure, explicit overcooking, and reporting instructions (`no cap`, `show receipts`, `stop glazing`). Bare cooked is not classified as failure. Obvious literal cooking language, negations and questions are retained rather than turned into commands.
+- Unrecognized, compound, mismatched or ambiguous instructions retain their source wording in order, with lexical hints as applicable. Quotes, code and recognizable structured documents fall back to the established lexical conversion. Use auto mode for executable Murmur documents.
+
+This is intentionally limited contextual translation, not general natural-language understanding. It does not infer agent counts, execute work, resolve arbitrary pronouns, or decide that a compound instruction should be deleted. Ambiguous corrections must be interpreted in context by the receiving agent. Keep the original transcript separately when an exact record is needed; distill mode does not reproduce the entire source. Voice capture and AI-assisted semantic translation remain deferred.
+
+Verification: v0.4 passed 26/26 Windows tests and the original WSL regression in the owner's reported local run. v0.5 passed 38/38 converter tests (12 added methods) and the original four-example smoke script in the Linux build environment. Windows/WSL v0.5 testing is performed by the one-command installer; it has not yet been run there.
+
+## XQC Pack v0.6 — long-form speech preparation
+
+The optional `--mode speech` accepts already-transcribed dictation (text or UTF-8 file/stdin). It reuses the v0.5 distiller after a narrow speech normalization pass. No microphone, speech recognition model, API, provider, or new dependency is required. Existing `auto`, `slang`, `murmur`, and `distill` modes retain their behavior.
+
+```powershell
+python runtime/xqc.py --mode speech --text "Um, swarm it, swarm it really hard. Uh, mega cook the cars. Wait, actually, forget the cars. Lock in on gameplay."
+python runtime/xqc.py --mode speech dictation.txt
+```
+
+- Recognize leading hesitation fillers (`um`, `uh`, `erm`, `er`) and filler-only turns; do not blanket-remove ordinary words such as `like`, `just`, or `okay`.
+- Consolidate explicit comma-separated repeated swarm directives and retain stronger requested effort. Reuse v0.5 chronological handling of simple named and immediate corrections. Treat comma-separated discourse cues before an explicit correction as introductory speech, not separate requirements.
+- Retain independent pause cues, negations, questions, ambiguous targets, and unresolved corrections. Preserve input containing quotes or structured content using the existing fallback. Retain unpunctuated clauses with recognized embedded directives instead of guessing their boundaries.
+- Recognizable speaker labels, timestamp lines, or dialogue markers select a recorded-transcript prompt containing the original text rather than treating all speakers as the operator. This is marker recognition, not speaker identification or diarization.
+- Keep `you cooked` as contextual praise, subject-plus-be phrases such as `we're cooked` and `I'm cooked` as failure in slang, and bare `cooked` ambiguous. Preserve literal and negated language.
+
+The normalization is deliberately narrow. Arbitrary transcription errors, cross-sentence references, unmarked dialogue, and complex or unpunctuated speech still require contextual interpretation. Save the original transcript if exact wording matters. No automatic task execution, live microphone input, global hotkey, or semantic-model integration is included. Future voice input can supply text to this existing interface.
+
+Verification: the owner reported v0.5 passed 38/38 Windows converter tests and the original WSL smoke script (both exit codes zero). v0.6 passed 47/47 converter methods (nine new speech tests), including a 300-instruction chronological input, and the original four-example smoke script in the Linux build environment. The v0.6 Windows installer itself has not yet been run on the owner's machine.
+
+
+## XQC Pack v0.7 — optional AI-assisted semantic translation
+
+The owner reported that v0.6 passed 47/47 Windows converter tests and the original WSL runtime smoke script, both with exit code zero. v0.7 extends the delivered source without changing the existing offline modes or executable Murmur DSL.
+
+Use `--mode ai` with an existing local or remote model server that supports the Chat Completions request/response format. The endpoint is the full URL, not a base URL; the model identifier must match a model available at that endpoint. No provider is selected automatically. The following PowerShell example assumes a compatible local server is already running on port 1234 and has a model named `YOUR_LOADED_MODEL`; replace those values as appropriate.
+
+```powershell
+python runtime/xqc.py --mode ai --endpoint http://127.0.0.1:1234/v1/chat/completions --model YOUR_LOADED_MODEL --text "Mega cook the cars. Actually, keep the cars but forget the blueprints. We're cooked on frame rates. AI, you cooked on terrain."
+```
+
+The same mode supports an input file, UTF-8 redirected stdin, or `--text`. For repeated use, the endpoint and model can be supplied with environment variables `MURMUR_AI_ENDPOINT` and `MURMUR_AI_MODEL`; explicit CLI values override those variables. If the server requires bearer authentication, set `MURMUR_AI_API_KEY` in the environment. Do not include credentials in dictated source text. `--timeout` controls the request timeout (default 120 seconds).
+
+Python callers can use `semantic_translate(source, endpoint=..., model=..., api_key=..., timeout=...)` directly. All existing `convert(source, mode)` interfaces are preserved.
+
+### Translation behavior
+
+- The AI receives one request containing the original input in chronological order, one deduplicated set of relevant vocabulary hints, and a translation-only instruction. No second full copy of the input is added as a local draft. It returns the model's text as the proposed technical prompt.
+- The translation instruction asks the model to distinguish praise, criticism, questions, literal and negated language, speaker attribution, and corrections. It preserves the approved cooking semantics, quantities, requirements and constraints, and asks for unresolved ambiguities to be retained rather than guessed.
+- The translator does not execute the returned prompt, invoke an agent, or provide tools to the model. A remote endpoint receives the supplied source and hints when AI mode is explicitly used. Offline conversion makes no model requests.
+- Failed HTTP requests, connection failures, malformed responses, missing configuration and incomplete model outputs are reported as errors. There is no silent provider selection or fallback, and no automatic retries. Offline modes remain independently usable.
+
+This is a model-assisted translator, not a guarantee of correct semantic interpretation. Output quality, latency, context limits and cost depend on the selected model/server. Review the translated prompt before supplying it to an execution agent. Microphone capture, speech recognition, hotkeys, agent delivery, and provider-specific integrations remain outside v0.7.
+
+### Verification
+
+54/54 converter test methods passed in the Linux build environment (47 existing, seven additional AI-mode tests). A local HTTP test server exercised actual CLI stdin, JSON transport, environment configuration, bearer header and Unicode response handling. Simulated failures and offline isolation were tested. The existing four-example runtime smoke script exited zero. The HTTP test server returns a predetermined response; these tests do not establish live model semantic quality. No live model, external provider, Windows installer, or WSL execution of v0.7 was tested in the build environment.

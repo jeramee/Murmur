@@ -11,7 +11,7 @@ Murmur should feel unclear in the best possible way at first glance: half to-do 
 
 Murmur is built on a dangerous idea: you do not need polished syntax, elite credentials, or priest-level computer science rituals to make software move. You just need to produce actionable intent with a low enough nonsense-to-signal ratio that reality starts to obey. You road the short bus to school; well my friend, you are in luck because you can still become a millionaire and maybe even a billionaire just by Murmuring non-nonsensical BS!
 
-Start crushing it today, take your vibe coding to the next level, and leave your ops in the dust with Murmur!
+Start crushing it today, take your vibe coding to the next level, and leave your OPS in the dust with Murmur!
 
 ## What Murmur is
 
@@ -146,3 +146,9 @@ The XQC Pack v0.2 expands the original vocabulary to 97 contextual concepts and 
 The XQC Pack v0.3 repairs redirected text input/output on Windows and improves recognition of spoken corrections and repeated instructions. Voice capture is a proposed future addition; transcribed text is supported now.
 
 The XQC Pack v0.4 refines cooking terminology: "you cooked" normally expresses approval, "we’re cooked" and "I’m cooked" indicate failure, and "overcooked" indicates failure or excessive effort. Bare "cooked" is not classified automatically. The converter supports 99 concepts and 396 phrase aliases.
+
+The XQC Pack v0.5 adds optional local contextual intent distillation. Use `python runtime/xqc.py --mode distill --text "Swarm it. Mega cook the cars. Scratch that. Lock in on gameplay."` to resolve supported conversational instructions and straightforward corrections, collapse adjacent repeated requests, and distinguish praise from failure. Ambiguous or complex instructions retain their wording for the receiving agent. The original translator and Murmur DSL remain unchanged; no AI service or voice integration is required.
+
+The XQC Pack v0.6 adds optional long-form speech preparation. Use `python runtime/xqc.py --mode speech dictation.txt` to distill already-transcribed dictation, remove narrowly recognized hesitation fillers, consolidate repeated swarm requests, and handle supported spoken corrections. Recognizable recorded dialogue retains its speaker markers and original wording for contextual interpretation. Existing modes and the Murmur DSL remain unchanged. Microphone capture and speech recognition are still planned, not required.
+
+The XQC Pack v0.7 adds optional AI-assisted semantic translation through `--mode ai`. Configure an existing Chat Completions-compatible model endpoint and model identifier to turn complex speech or informal instructions into a resolved technical prompt. The model receives the original text and relevant vocabulary hints only when AI mode is explicitly selected. All existing offline modes and the Murmur DSL remain unchanged. No additional Python dependencies, provider account, or microphone are required for offline use. See [the XQC Patch documentation](docs/xqc-patch.md) for configuration and limitations.

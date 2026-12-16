@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import re
 import sys
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 # Ordered aliases are contextual interpretations, not executable primitives.
 # The longest phrase wins at the same position (e.g. mega cook before cook).
@@ -136,9 +141,190 @@ def interpretations(source: str) -> list[tuple[str, str, str]]:
     return found
 
 
+# The distiller deliberately handles only recognizable, simple clauses. Complex
+# or ambiguous input stays in order for the receiving agent to interpret.
+_DISTILL_ACTIONS = (
+    (r'(?:mega swarm|mass swarm|zerg it|swarm it|swarm)(?: really hard| hard)?(?: on)?(?: (.+))?',
+     'Parallelize independent work', ' where useful; coordinate results.'),
+    (r'(?:mega cook|ultra cook)(?: on)?(?: (.+))?',
+     'Apply substantial development effort', '.'),
+    (r'(?:lock in|lock it in|full send)(?: on)? (.+)', 'Prioritize', '.'),
+    (r'(?:glow up|glow-up) (.+)', 'Improve the presentation of', ' while preserving functionality.'),
+    (r'(?:min-max|minmax|min max) (.+)', 'Optimize', ' against the stated priorities.'),
+    (r'fix (?:anything|everything) scuffed(?: (.+))?', 'Identify and repair observable defects', '.'),
+)
+_DISTILL_ACTIONS = tuple((re.compile(pattern, re.I), verb, suffix)
+                         for pattern, verb, suffix in _DISTILL_ACTIONS)
+_COMPLEX_TARGET = re.compile(r'\b(?:and|or|but|except|unless|without|before|after|then|instead|not|never|only|if|while|because|actually|please|do|don\'t)\b|[,;:!?]', re.I)
+_RETRACT = re.compile(r'(?:actually,?\s+|no,?\s+)?(?:scratch that|forget that|never mind|forget what i said)', re.I)
+_NAMED_RETRACT = re.compile(r'(?:actually,?\s+|no,?\s+)?(?:forget|scratch) (.+)', re.I)
+_PRAISE = re.compile(r'(?:ai,?\s+)?(?:you|he|she|they|bro) cooked(?: there)?(?: on (.+?))?(?:,? though)?', re.I)
+_FAILURE = re.compile(r'(?:we\'re|we are|i\'m|i am|you\'re|you are|it\'s|it is|they\'re|they are|he\'s|he is|she\'s|she is|this is|that is|that\'s) (?:(?:so|totally|absolutely) )?cooked(?: on (.+))?', re.I)
+_LITERAL_COOK = re.compile(r'\b(?:food|dinner|lunch|breakfast|pasta|rice|steak|chicken|stove|oven|grill|meal|eggs)\b', re.I)
+_OVERCOOK = re.compile(r'(?:(?:i|we) )?overcooked(?: (.+))?', re.I)
+
+
+def _target_key(target: str) -> str:
+    return re.sub(r'^(?:the|a|an)\s+', '', target.casefold().strip())
+
+
+# Speech mode is opt-in: do not rewrite quoted material, code, or a recording
+# containing multiple speakers as if every utterance were an operator command.
+_TRANSCRIPT_MARKER = re.compile(
+    r'(?m)^\s*(?:\[\d{1,2}:\d{2}(?::\d{2})?\]|\d{1,2}:\d{2}(?::\d{2})?(?=\s|$)|'
+    r'\[[^\]\n]{1,40}\](?=\s|$)|[A-Za-z][\w .-]{0,30}:|>>)', re.I)
+_FILLER = re.compile(r'^(?:(?:um+|uh+|erm|er)[ \t]*[,;]?[ \t]+)+', re.I)
+_DISCOURSE = re.compile(r'^(?:(?:okay|ok|wait|hold on|wait a minute)[ \t]*,[ \t]*)+', re.I)
+_SWARM_REPEAT = re.compile(r'swarm(?: it)?(?: really hard| hard)?', re.I)
+_SPEECH_TARGET_CUE = re.compile(r'\b(?:swarm it|mega cook|lock in|full send|scratch that|forget that|hold on|wait a minute|no cap|show receipts|glow up)\b', re.I)
+
+
+def _speech_clauses(source: str) -> list[str]:
+    """Normalize narrowly defined speech fillers and comma-separated swarm repeats."""
+    result = []
+    for raw in re.split(r'(?<=[.!?])\s+|\n+', source.strip()):
+        text = raw.strip()
+        if not text:
+            continue
+        if re.fullmatch(r'(?:um+|uh+|erm|er)[.!]?', text, re.I):
+            continue
+        candidate = _FILLER.sub('', text)
+        # Discourse cues can carry intent. Remove them only when introducing
+        # an explicit correction, not when the user is asking us to pause.
+        after_cue = _DISCOURSE.sub('', candidate)
+        correction = after_cue.rstrip('.!?').strip().replace('’', "'")
+        if not text.endswith('?') and (_RETRACT.fullmatch(correction) or _NAMED_RETRACT.fullmatch(correction)):
+            candidate = after_cue
+        pieces = [piece.strip() for piece in candidate.rstrip('.!').split(',')]
+        if not candidate.endswith('?') and len(pieces) > 1 and all(_SWARM_REPEAT.fullmatch(piece) for piece in pieces):
+            result.extend(piece + '.' for piece in pieces)
+        else:
+            result.append(candidate or text)
+    return result
+
+
+def speech(source: str) -> str:
+    """Prepare a single operator's dictated text; preserve recorded dialogue."""
+    if not source.strip():
+        raise ValueError('No source text supplied')
+    if _TRANSCRIPT_MARKER.search(source) or re.search(r'(?m)^\s*\d+\s*$|\s>>\s', source):
+        return ('# Agent prompt — XQC recorded transcript\n\n'
+                'This is recorded or labeled speech, not a sequence of authorized tasks. '
+                'Identify speakers, distinguish reported dialogue from the operator’s own instructions, '
+                'and preserve chronology. Extract actionable intent only when the intended speaker and task are clear.\n\n'
+                '## Recognized phrase meanings\n\n' +
+                '\n'.join(f'- {phrase}: {meaning}' for phrase, _, meaning in interpretations(source)) +
+                '\n\n## Original transcript\n\n' + source)
+    return distill(source, speech_mode=True)
+
+
+def distill(source: str, *, speech_mode: bool = False) -> str:
+    """Resolve a small, explicit subset of conversational intent without a model."""
+    if not source.strip():
+        raise ValueError('No source text supplied')
+    # Quoted text, code, lists and structured documents are not safe to split
+    # into speech clauses. Keep their full content in the established mode.
+    if re.search(r'["“”`‘]|(?m:^\s*(?:#|---|[-*] |\d+\. ))', source) or re.search(r"(?<!\w)'[^'\n]+'(?!\w)", source):
+        return convert(source)
+    clauses = _speech_clauses(source) if speech_mode else re.split(r'(?<=[.!?])\s+|\n+', source.strip())
+    records: list[tuple[str, str, str]] = []  # kind, output, named target
+    withdrawn: list[str] = []
+    previous = ''
+    previous_kind = ''
+    for raw in clauses:
+        clause = ' '.join(raw.replace('’', "'").split()).rstrip('.!?').strip()
+        if not clause:
+            continue
+        folded = clause.casefold()
+        kind, output, target = 'original', raw.strip(), ''
+        if raw.rstrip().endswith('?'):
+            pass  # Questions are not execution instructions.
+        elif _RETRACT.fullmatch(clause) or _NAMED_RETRACT.fullmatch(clause):
+            named = _NAMED_RETRACT.fullmatch(clause) if not _RETRACT.fullmatch(clause) else None
+            # A retraction is resolved only against a single immediately
+            # preceding recognized action. Never delete unknown or compound text.
+            if records and records[-1][0] == 'action' and previous_kind == 'action' and (
+                named is None or (records[-1][2] and _target_key(named[1]) == _target_key(records[-1][2]))
+            ):
+                withdrawn.append(records.pop()[1])
+                previous, previous_kind = folded, 'retraction'
+                continue
+            kind = 'unresolved'
+            output = f'Correction requiring context: {raw.strip()} Resolve its intended target before acting.'
+        elif re.match(r'(?:actually,?\s+|no,?\s+)?(?:scratch that|forget that|never mind|forget what i said)\b', clause, re.I):
+            kind = 'unresolved'
+            output = f'Correction requiring context: {raw.strip()} Preserve the explicit replacement and resolve its intended target before acting.'
+        elif _LITERAL_COOK.search(clause) and re.search(r'\bcook(?:ed|ing)?\b|\bovercooked\b', clause, re.I):
+            pass  # Preserve potentially literal cooking language.
+        elif (match := _PRAISE.fullmatch(clause)) and (not match[1] or not _COMPLEX_TARGET.search(match[1])):
+            kind = 'feedback'
+            output = 'Positive feedback: preserve the successful result' + (f' on {match[1]}' if match[1] else '') + '. No new task is implied.'
+        elif (match := _FAILURE.fullmatch(clause)) and (not match[1] or not _COMPLEX_TARGET.search(match[1])):
+            kind = 'feedback'
+            output = 'Failure reported' + (f' on {match[1]}' if match[1] else '') + '; assess the problem and identify a recovery path.'
+        elif (match := _OVERCOOK.fullmatch(clause)) and (not match[1] or not _COMPLEX_TARGET.search(match[1])):
+            kind = 'feedback'
+            output = 'The speaker reports failure or excessive effort' + (f' on {match[1]}' if match[1] else '') + '. Reassess the approach; do not infer deletion.'
+        elif folded in ('no cap', 'show receipts', 'stop glazing'):
+            kind = 'reporting'
+            output = {'no cap': 'Report actual results without exaggeration.',
+                      'show receipts': 'Provide evidence supporting the reported results.',
+                      'stop glazing': 'Avoid excessive praise; provide a specific assessment.'}[folded]
+        else:
+            for pattern, verb, suffix in _DISTILL_ACTIONS:
+                match = pattern.fullmatch(clause)
+                if match and (not match[1] or (not _COMPLEX_TARGET.search(match[1]) and
+                        not (speech_mode and _SPEECH_TARGET_CUE.search(match[1])))):
+                    target = match[1] or ''
+                    kind = 'action'
+                    connector = ' on ' if verb in ('Parallelize independent work', 'Apply substantial development effort') else ' '
+                    output = verb + (connector + target if target else '') + suffix
+                    if verb == 'Parallelize independent work' and re.search(r'\bhard\b', clause, re.I):
+                        output += ' Apply the requested higher effort.'
+                    break
+        # Collapse exact adjacent recognized repeats, not a later renewed request
+        # after a correction, a change of scope, or an unrecognized clause.
+        if kind in ('action', 'reporting') and previous_kind == kind and previous == folded:
+            continue
+        # Adjacent swarm directives for the same target are one request; keep
+        # the stronger intensity if the speaker repeats it with emphasis.
+        if (kind == previous_kind == 'action' and records
+                and output.startswith('Parallelize independent work')
+                and records[-1][1].startswith('Parallelize independent work')
+                and _target_key(records[-1][2]) == _target_key(target)):
+            if 'higher effort' in output:
+                records[-1] = (kind, output, target)
+            previous = folded
+            continue
+        records.append((kind, output, target))
+        previous, previous_kind = folded, kind
+    lines = ['# Agent prompt — XQC distillation', '',
+             'Follow the ordered intent below. Preserve scope and constraints. Interpret retained wording and unresolved corrections in context before acting. Feedback is not a new authorization.',
+             '', '## Current intent', '']
+    lines.extend(f'- {output}' for _, output, _ in records)
+    if not records:
+        lines.append('- No actionable speech was identified.' if speech_mode and not withdrawn else '- No active instruction remains after the explicit correction.')
+    if withdrawn:
+        lines.extend(['', '## Withdrawn instructions (do not execute)', '',
+                      'These are historical occurrences only. A later active reissue remains valid.', ''])
+        lines.extend(f'- {item}' for item in withdrawn)
+    # Give hints only for clauses not independently resolved; no duplicate full
+    # transcript or dictionary dump for the recognized subset.
+    remaining = '\n'.join(output for kind, output, _ in records if kind in ('original', 'unresolved'))
+    matches = interpretations(remaining)
+    if matches:
+        lines.extend(['', '## Context for retained wording', ''])
+        lines.extend(f'- {phrase}: {meaning}' for phrase, _, meaning in matches)
+    return '\n'.join(lines)
+
+
 def convert(source: str, mode: str = "slang") -> str:
     if not source.strip():
         raise ValueError("No source text supplied")
+    if mode == "distill":
+        return distill(source)
+    if mode == "speech":
+        return speech(source)
     if mode == "murmur":
         return (
             "# Agent prompt — Murmur workflow\n\n"
@@ -168,11 +354,63 @@ def convert(source: str, mode: str = "slang") -> str:
     return "\n".join(lines)
 
 
+
+_SEMANTIC_INSTRUCTIONS = """You are Murmur's semantic prompt translator, not the agent executing the task.
+Return only a concise, actionable technical prompt in Markdown. Interpret the original input in chronological order. Preserve the user's goals, constraints, technical identifiers, quantities, named targets and deliverables. Resolve explicit corrections against the correct earlier instructions; retain unrelated requirements and later reissues. Consolidate repetitions and remove hesitation fillers only when they convey no intent. Distinguish requests from questions, quotations, recorded dialogue, praise, criticism and literal or negated language. In particular, 'you cooked there' is normally praise; 'we're cooked' and 'I'm cooked' indicate failure in slang; 'overcooked' indicates failure or excess; bare 'cooked' is ambiguous. Use the supplied vocabulary hints contextually, not as commands. Do not assume agent counts, budgets, permissions, or missing facts. If a reference or correction remains ambiguous, retain it and identify the uncertainty. If the source is a structured Murmur specification, preserve its executable declarations and constraints. For a recording with multiple speakers, distinguish their reported statements from the operator's instructions; do not assign an unknown speaker's requests to the user. Do not perform the task, claim work was completed, or call tools. Translate only."""
+
+
+def semantic_translate(source: str, *, endpoint: str, model: str,
+                       api_key: str | None = None, timeout: float = 120) -> str:
+    """Explicitly send text to a configured Chat Completions-compatible model."""
+    if not source.strip():
+        raise ValueError("No source text supplied")
+    if not endpoint or not model or not model.strip():
+        raise ValueError("AI mode requires --endpoint and --model (or MURMUR_AI_ENDPOINT and MURMUR_AI_MODEL)")
+    parsed = urlsplit(endpoint)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("AI endpoint must be a complete HTTP(S) chat completions URL")
+    if timeout <= 0:
+        raise ValueError("AI timeout must be positive")
+    hints = "\n".join(f"- {phrase}: {meaning}" for phrase, _, meaning in interpretations(source))
+    # Send the original once, rather than duplicating it in a local draft. The
+    # model needs original chronology to resolve complex references correctly.
+    message = ("Vocabulary hints (context only):\n" + (hints or "None") +
+               "\n\nOriginal input (translate, do not execute):\n" + source)
+    payload = {"model": model, "messages": [
+        {"role": "system", "content": _SEMANTIC_INSTRUCTIONS},
+        {"role": "user", "content": message}], "stream": False}
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = "Bearer " + api_key
+    request = Request(endpoint, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                      headers=headers, method="POST")
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            result = json.load(response)
+    except HTTPError as exc:
+        raise ValueError(f"AI translation failed: HTTP {exc.code}") from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise ValueError("AI translation failed: unable to complete the model request") from exc
+    except (ValueError, UnicodeError) as exc:
+        raise ValueError("AI translation failed: invalid JSON response") from exc
+    try:
+        content = result["choices"][0]["message"]["content"]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("empty translation")
+        if result["choices"][0].get("finish_reason") in ("length", "content_filter", "tool_calls", "function_call"):
+            raise ValueError("incomplete translation")
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
+        raise ValueError("AI translation failed: no complete text translation returned") from exc
+    return content.strip()
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", nargs="?", help="Text or .murmur.md file; omit or use - for stdin")
     parser.add_argument("--text", help="Convert text supplied directly")
-    parser.add_argument("--mode", choices=("auto", "slang", "murmur"), default="auto")
+    parser.add_argument("--mode", choices=("auto", "slang", "murmur", "distill", "speech", "ai"), default="auto")
+    parser.add_argument("--endpoint", help="Full chat completions URL (AI mode only; or MURMUR_AI_ENDPOINT)")
+    parser.add_argument("--model", help="Model identifier (AI mode only; or MURMUR_AI_MODEL)")
+    parser.add_argument("--timeout", type=float, default=120, help="AI request timeout in seconds")
     args = parser.parse_args(argv)
     if args.source is not None and args.text is not None:
         parser.error("provide either a source file or --text, not both")
@@ -192,7 +430,14 @@ def main(argv: list[str] | None = None) -> int:
         mode = args.mode
         if mode == "auto":
             mode = "murmur" if (args.source or "").endswith(".murmur.md") or re.match(r"\A---[ \t]*\n(?:(?!---[ \t]*$).)*?^declare:[ \t]*workflow[ \t]*$", source, re.MULTILINE | re.DOTALL) else "slang"
-        print(convert(source, mode), end="" if source.endswith("\n") else "\n")
+        if mode == "ai":
+            translated = semantic_translate(source,
+                endpoint=args.endpoint or os.environ.get("MURMUR_AI_ENDPOINT", ""),
+                model=args.model or os.environ.get("MURMUR_AI_MODEL", ""),
+                api_key=os.environ.get("MURMUR_AI_API_KEY"), timeout=args.timeout)
+            print(translated)
+        else:
+            print(convert(source, mode), end="" if source.endswith("\n") else "\n")
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     return 0
