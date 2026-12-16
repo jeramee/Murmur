@@ -127,3 +127,22 @@ Examples that exercise those commands live in `examples/`, including `repeat_cho
 ## Murmur in one line
 
 **Murmur is a language that looks like planning, reads like documentation, and executes like software.**
+
+## The XQC Patch (XQC Pack)
+
+Murmur has now been improved with the XQC Pack. Inspired by xQc's adventures in vibe coding, the XQC Patch translates the language of the terminally online into actionable AI prompts. You can now swarm it, mega cook it, zerg it, lock in, tell the agents they've overcooked, or ask them to fix something scuffed. Murmur takes the mumbo jumbo, supplies the operational meaning, and keeps the original intent intact.
+
+The optional converter supports informal text, transcribed speech, and existing `.murmur.md` documents. It produces a prompt for an AI assistant or coding harness; the original Markdown/YAML runtime remains unchanged.
+
+```bash
+python3 runtime/xqc.py --text "Swarm it on the map. Mega cook the cars. Scratch that. Lock in on gameplay."
+python3 runtime/xqc.py examples/greet_visitor.murmur.md
+```
+
+See [the XQC Patch documentation](docs/xqc-patch.md) for the vocabulary, examples, transcript sources, and limitations. No affiliation with or endorsement by xQc is implied.
+
+The XQC Pack v0.2 expands the original vocabulary to 97 contextual concepts and 320 phrase aliases, drawing on Urban Dictionary, gaming slang, Twitch culture, internet memes, and conversational expressions. It recognizes everything from full send and speedrun to mid, janky, copium, and we’re so back, while keeping praise, criticism, and actual instructions distinct in context. See the grouped vocabulary in [the XQC Patch documentation](docs/xqc-patch.md).
+
+The XQC Pack v0.3 repairs redirected text input/output on Windows and improves recognition of spoken corrections and repeated instructions. Voice capture is a proposed future addition; transcribed text is supported now.
+
+The XQC Pack v0.4 refines cooking terminology: "you cooked" normally expresses approval, "we’re cooked" and "I’m cooked" indicate failure, and "overcooked" indicates failure or excessive effort. Bare "cooked" is not classified automatically. The converter supports 99 concepts and 396 phrase aliases.
