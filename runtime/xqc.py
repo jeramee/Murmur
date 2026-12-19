@@ -218,14 +218,14 @@ def speech(source: str) -> str:
     return distill(source, speech_mode=True)
 
 
-def distill(source: str, *, speech_mode: bool = False) -> str:
+def distill(source: str, *, speech_mode: bool = False, compact: bool = False) -> str:
     """Resolve a small, explicit subset of conversational intent without a model."""
     if not source.strip():
         raise ValueError('No source text supplied')
     # Quoted text, code, lists and structured documents are not safe to split
     # into speech clauses. Keep their full content in the established mode.
     if re.search(r'["“”`‘]|(?m:^\s*(?:#|---|[-*] |\d+\. ))', source) or re.search(r"(?<!\w)'[^'\n]+'(?!\w)", source):
-        return convert(source)
+        return source if compact else convert(source)
     clauses = _speech_clauses(source) if speech_mode else re.split(r'(?<=[.!?])\s+|\n+', source.strip())
     records: list[tuple[str, str, str]] = []  # kind, output, named target
     withdrawn: list[str] = []
@@ -298,6 +298,13 @@ def distill(source: str, *, speech_mode: bool = False) -> str:
             continue
         records.append((kind, output, target))
         previous, previous_kind = folded, kind
+    if compact:
+        if not withdrawn and all(kind == 'original' for kind, _, _ in records):
+            return source
+        active = ' '.join(output for _, output, _ in records)
+        if withdrawn:
+            active = (active or 'No active instruction remains.') + '\nWithdrawn instructions (do not execute): ' + ' '.join(withdrawn)
+        return active or source
     lines = ['# Agent prompt — XQC distillation', '',
              'Follow the ordered intent below. Preserve scope and constraints. Interpret retained wording and unresolved corrections in context before acting. Feedback is not a new authorization.',
              '', '## Current intent', '']
@@ -321,6 +328,10 @@ def distill(source: str, *, speech_mode: bool = False) -> str:
 def convert(source: str, mode: str = "slang") -> str:
     if not source.strip():
         raise ValueError("No source text supplied")
+    if mode == "direct":
+        if _TRANSCRIPT_MARKER.search(source) or re.search(r'(?m)^\s*\d+\s*$|\s>>\s', source):
+            return source
+        return distill(source, speech_mode=True, compact=True)
     if mode == "distill":
         return distill(source)
     if mode == "speech":
@@ -407,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", nargs="?", help="Text or .murmur.md file; omit or use - for stdin")
     parser.add_argument("--text", help="Convert text supplied directly")
-    parser.add_argument("--mode", choices=("auto", "slang", "murmur", "distill", "speech", "ai"), default="auto")
+    parser.add_argument("--mode", choices=("auto", "slang", "murmur", "distill", "speech", "direct", "ai"), default="auto")
     parser.add_argument("--endpoint", help="Full chat completions URL (AI mode only; or MURMUR_AI_ENDPOINT)")
     parser.add_argument("--model", help="Model identifier (AI mode only; or MURMUR_AI_MODEL)")
     parser.add_argument("--timeout", type=float, default=120, help="AI request timeout in seconds")
@@ -445,3 +456,23 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# >>> MURMUR_UNTRANSLATABLE_V093_HOOK >>>
+try:
+    from untranslatable import maybe_wrap_untranslatable as _murmur_maybe_wrap_untranslatable
+except Exception:
+    try:
+        from runtime.untranslatable import maybe_wrap_untranslatable as _murmur_maybe_wrap_untranslatable
+    except Exception:
+        _murmur_maybe_wrap_untranslatable = None
+
+
+def apply_untranslatable_fallback(original_text: str, resolved_text: str | None = None, *, context_note: str | None = None) -> str:
+    if _murmur_maybe_wrap_untranslatable is None:
+        return (resolved_text or original_text or "").strip()
+    return _murmur_maybe_wrap_untranslatable(
+        original_text,
+        resolved_text,
+        context_note=context_note,
+    )
+# <<< MURMUR_UNTRANSLATABLE_V093_HOOK <<<

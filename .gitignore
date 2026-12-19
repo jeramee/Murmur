@@ -173,7 +173,7 @@ cython_debug/
 #  be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore
 #  and can be added to the global gitignore or merged into this file.  For a more nuclear
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
-#.idea/
+.idea/
 
 # Abstra
 # Abstra is an AI-powered process automation framework.
@@ -205,3 +205,50 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Local personal vocabulary (not part of the distributed dictionary)
+/references/user_vocabulary.md
+/references/voice_commands.json
+
+# Local review evidence, patch archives, and preserved pre-edit files
+/artifacts/
+/backups/
+*.patch
+*.patch.zip
+*patch*.zip
+
+# Generated Windows distributions and bundled third-party binaries
+/deployment/Murmur_Portable_*/
+/deployment/Murmur_XQC_RC_*/
+/deployment/Handy_Murmur_099/
+/output/
+*.exe
+*.dll
+*.pyd
+*.gguf
+
+# Local bundled GABVS Lite runtime and its per-machine launcher/configuration
+/GABVS_Lite/
+/GABVS.bat
+/gabvs.json
+/README_XQC_v0.9.0_append.md
+
+# Temporary editor, patch, and development files
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+*.orig
+*.rej
+/New_Build/
+
+# Internal agent handoffs, repair queues, and local workspace policy pointer
+/docs/handoffs/
+/docs/repair/
+/REPO_POLICY_POINTER.md
+
+# Legacy internal deployment/inspection scripts
+/deployment/Deploy_Murmur_099.ps1
+/deployment/Inspect_Murmur_100A.ps1
+/deployment/Publish_Murmur_100A.ps1

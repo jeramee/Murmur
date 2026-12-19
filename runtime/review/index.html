@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Murmur XQC — Voice Desk / Engineering Mode</title>
+  <link rel="stylesheet" href="/review/style.css">
+  <script src="/review/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><span class="mark" aria-hidden="true">m.</span><div><h1>Murmur <span>XQC</span></h1><p>Engineering Mode</p></div></div>
+    <span id="connection" role="status" class="connection">Connecting…</span>
+  </header>
+  <div class="workspace">
+    <section class="panel input-panel">
+      <div class="section-head"><label for="source">01 / Dictation</label><span id="count">0 words</span></div>
+      <p class="hint">Focus here and use your normal Handy dictation shortcut. You can also type or paste.</p>
+      <textarea id="source" spellcheck="true" autofocus placeholder="Swarm it on the city map. Wait, lock in on gameplay. Show receipts."></textarea>
+      <div class="input-toolbar">
+        <div class="mode-control"><label for="mode">Conversion</label><select id="mode"><option value="murmur-skills">Speech + skills</option><option value="murmur-direct">Direct dictation</option><option value="murmur-speech">Speech</option><option value="murmur-distill">Distill</option><option value="murmur-slang">Slang guide</option><option value="murmur-murmur">Murmur document</option><option value="murmur-plain">Plain text</option></select></div>
+        <label class="check"><input id="auto" type="checkbox" checked> Auto-prepare</label>
+        <button id="prepare" class="primary" disabled>Prepare prompt <kbd>Ctrl+Enter</kbd></button>
+      </div>
+    </section>
+    <section class="panel output-panel">
+      <div class="section-head"><label for="output">02 / Prepared prompt</label><span id="latency"></span></div>
+      <p class="hint">Review or edit before copying to your editor or agent. Nothing is submitted automatically.</p>
+      <textarea id="output" spellcheck="false" placeholder="Your prepared prompt will appear here."></textarea>
+      <div class="output-toolbar">
+        <button id="discard" class="secondary">Discard take</button>
+        <button id="copy" class="primary" disabled>Copy prompt</button>
+      </div>
+    </section>
+  </div>
+  <details class="voice-settings">
+    <summary>Spoken command preset settings <span>Configuration only; commands do not control capture or submit content yet.</span></summary>
+    <div class="voice-settings-body">
+      <label class="preset-control" for="voice-preset">Preset
+        <select id="voice-preset"></select>
+      </label>
+      <div id="command-phrases" class="command-phrases"></div>
+      <div class="voice-settings-actions">
+        <button id="reset-commands" class="secondary" type="button">Restore preset defaults</button>
+        <button id="save-commands" class="primary" type="button">Save command phrases</button>
+      </div>
+      <p id="voice-settings-status" role="status" aria-live="polite">Loading command settings…</p>
+    </div>
+  </details>
+  <footer><span id="status" role="status" aria-live="polite">Ready for dictation.</span><span>Local translation · Handy handles audio</span></footer>
+</main>
+</body>
+</html>

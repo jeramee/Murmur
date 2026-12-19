@@ -1,0 +1,3 @@
+# Slice 107 — Portable runtime status
+
+The existing portable launcher accepts `-Status` as a read-only operation. It reports no Handy process, the portable Murmur instance, or another/original Handy process; it marks a process as a transcription worker only when its command line contains relevant evidence. It also reports whether the local port answers as Murmur with `murmur-direct`, or is unavailable/occupied by an unidentified listener. Launching again while this installed Murmur Handy is active exits successfully without another process. A competing Handy still blocks launch. No live Handy process was started or stopped for verification.
